@@ -2338,6 +2338,12 @@ Const CT_LogSender = 'GetNewBlockChainFromClient';
           newTmpBank.Storage.CopyConfiguration(TNode.Node.Bank.Storage);
           newTmpBank.Orphan := FormatDateTime('yyyymmddhhnnss',DateTime2UnivDateTime(now));
           newTmpBank.Storage.ReadOnly := false;
+          // This bank loads chunks directly, without DiskRestoreFromOperations.
+          // Open its own block stores before saving any post-checkpoint block.
+          if not newTmpBank.Storage.Initialize then begin
+            TLog.NewLog(ltError,CT_LogSender,'Cannot initialize temporary checkpoint storage');
+            Exit;
+          end;
           If newTmpBank.LoadBankFromChunks(LChunks,LSafeboxLastOperationBlock.initial_safe_box_hash,TNode.Node.Bank.SafeBox,OnReadingNewSafeboxProgressNotify,errors) then begin
             TNode.Node.DisableNewBlocks;
             try
