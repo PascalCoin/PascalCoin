@@ -3796,7 +3796,7 @@ begin
     Labstracmem := TNode.Node.Bank.OpenSafeBoxCheckpoint(_blockcount);
     try
       If Not Assigned(Labstracmem) then begin
-        SendError(ntp_response,HeaderData.operation,CT_NetError_SafeboxNotFound,HeaderData.request_id,Format('Safebox stream file for block %d not found',[_blockcount]));
+        SendError(ntp_response,HeaderData.operation,HeaderData.request_id,CT_NetError_SafeboxNotFound,Format('Safebox stream file for block %d not found',[_blockcount]));
         exit;
       end;
       If Not TBaseType.Equals(Labstracmem.BufferBlocksHash.GetSafeBoxHash,_safeboxHash) then begin
@@ -3808,7 +3808,7 @@ begin
       sbStream := TMemoryStream.Create;
       try
         if Not TPCSafeBox.CopyAbstractMemToSafeBoxStream(Labstracmem,sbStream,_from,_to,errors) then begin
-          SendError(ntp_response,HeaderData.operation,CT_NetError_SafeboxNotFound,HeaderData.request_id,Format('Invalid Safebox stream for block %d',[_blockcount]));
+          SendError(ntp_response,HeaderData.operation,HeaderData.request_id,CT_NetError_SafeboxNotFound,Format('Invalid Safebox stream for block %d',[_blockcount]));
           TLog.NewLog(ltError,Classname,'Error CopyAbstractMemToSafeBoxStream: '+errors);
           exit;
         end;
@@ -3826,15 +3826,15 @@ begin
       FreeAndNil(Labstracmem);
     end;
     {$ELSE}
-    sbStream := TNode.Node.Bank.Storage.OpenSafeBoxCheckpoint(_blockcount);
+    sbStream := TNode.Node.Bank.OpenSafeBoxCheckpoint(_blockcount);
     try
       If Not Assigned(sbStream) then begin
-        SendError(ntp_response,HeaderData.operation,CT_NetError_SafeboxNotFound,HeaderData.request_id,Format('Safebox stream file for block %d not found',[_blockcount]));
+        SendError(ntp_response,HeaderData.operation,HeaderData.request_id,CT_NetError_SafeboxNotFound,Format('Safebox stream file for block %d not found',[_blockcount]));
         exit;
       end;
       antPos := sbStream.Position;
-      If Not TPCSafeBox.LoadSafeBoxStreamHeader(sbStream,sbHeader) then begin
-        SendError(ntp_response,HeaderData.operation,CT_NetError_SafeboxNotFound,HeaderData.request_id,Format('Invalid Safebox stream for block %d',[_blockcount]));
+      If (Not TPCSafeBox.LoadSafeBoxStreamHeader(sbStream,sbHeader)) or (sbHeader.blocksCount<>_blockcount) then begin
+        SendError(ntp_response,HeaderData.operation,HeaderData.request_id,CT_NetError_SafeboxNotFound,Format('Invalid Safebox stream for block %d',[_blockcount]));
         exit;
       end;
       If Not TBaseType.Equals(sbHeader.safeBoxHash,_safeboxHash) then begin
