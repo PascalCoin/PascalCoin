@@ -34,7 +34,7 @@ type
     cscInvalidLegacyBodyOnly, cscMalformedLegacyBesideAheadLegacy,
     cscMalformedLegacyBesideAheadAbstract, cscInvalidEligibleBodyBesideAhead,
     cscAheadLiveAbstractOnly, cscEligibleLegacyBesideAhead,
-    cscAheadLegacyBodyNotInspected);
+    cscAheadLegacyBodyNotInspected, cscRotatedCheckpoint);
 
 function RunCheckpointStorageCheck(ACheck: TCheckpointStorageCheck; const ALogPath: String): Integer;
 function RunCheckpointStorageChecks(const ALogPath: String): Integer;
@@ -104,6 +104,7 @@ type
     procedure PrepareSource;
     procedure CheckFailure(AFailure: TCheckpointFailure; AExistingTarget: Boolean);
     procedure CheckAnalyze(AEmpty: Boolean);
+    procedure CheckRotatedCheckpoint;
     procedure CheckRestore(AMode: Integer);
     procedure CheckReplay;
     procedure CheckLegacyBodyRecovery(AHealthyMain: Boolean);
@@ -246,7 +247,8 @@ begin
   LBlock.protocol_version := CT_PROTOCOL_1;
   LBlock.protocol_available := CT_PROTOCOL_6;
   LBlock.compact_target := CT_MinCompactTarget_v1;
-  LBlock.reward := TPascalCoinProtocol.GetRewardForNewLine(0);
+  LBlock.block := BlocksCount;
+  LBlock.reward := TPascalCoinProtocol.GetRewardForNewLine(LBlock.block);
   AddNew(LBlock);
   LAccount := Account(0);
   UpdateAccount(0,LAccount.accountInfo,LAccount.name,AType,LAccount.balance,LAccount.n_operation,LAccount.account_data,LAccount.account_seal,aus_transaction_commit,LAccount.updated_on_block_passive_mode,LAccount.updated_on_block_active_mode,False,False);
@@ -395,6 +397,47 @@ begin
   end else Require(not FileExists(FTargetName),'failed first checkpoint left a published partial file');
   Require(SameBytes(LForeign,ReadBytes(FForeignTemporary)),'cleanup modified an unrelated temporary file');
   CheckNoOwnedTemporary;
+end;
+
+procedure TCheckpointFixture.CheckRotatedCheckpoint;
+const
+  StoredCount = CT_BankToDiskEveryNBlocks;
+  RequestedCount = StoredCount + 10 * CT_BankToDiskEveryNBlocks;
+var
+  LBank: TPCBank;
+  LSafeBox: TCheckpointSafeBox;
+  LCheckpoint: TCheckPointStruct;
+  LFolder, LFileName: String;
+  I: Integer;
+begin
+  LFolder := TPCBank.GetStorageFolder('');
+  LFileName := TPCBank.GetSafeboxCheckpointingFileName(LFolder,StoredCount);
+  Require(LFileName=TPCBank.GetSafeboxCheckpointingFileName(LFolder,RequestedCount),
+    'test requires two block counts sharing one checkpoint slot');
+  LSafeBox := TCheckpointSafeBox.Create;
+  try
+    for I := 1 to StoredCount do LSafeBox.Build(FKey.PublicKey,111);
+    LSafeBox.SaveCheckpointing(LFileName);
+  finally
+    LSafeBox.Free;
+  end;
+  LBank := TPCBank.Create(nil);
+  try
+    LCheckpoint := LBank.OpenSafeBoxCheckpoint(RequestedCount);
+    try
+      Require(not Assigned(LCheckpoint),'opened a checkpoint for a different block count');
+    finally
+      LCheckpoint.Free;
+    end;
+    LCheckpoint := LBank.OpenSafeBoxCheckpoint(StoredCount);
+    try
+      Require(Assigned(LCheckpoint),'matching checkpoint was no longer available');
+    finally
+      LCheckpoint.Free;
+    end;
+  finally
+    LBank.Free;
+  end;
 end;
 
 procedure TCheckpointFixture.CheckAnalyze(AEmpty: Boolean);
@@ -1380,6 +1423,7 @@ begin
     cscAheadLiveAbstractOnly: CheckAheadRecovery(True,arcAheadLiveOnly);
     cscEligibleLegacyBesideAhead: CheckAheadRecovery(False,arcEligibleFallback);
     cscAheadLegacyBodyNotInspected: CheckAheadRecovery(False,arcAheadBodyOnly);
+    cscRotatedCheckpoint: CheckRotatedCheckpoint;
     cscSharingDenied: begin
       {$IFDEF MSWINDOWS}
       PrepareSource;
