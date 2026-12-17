@@ -119,6 +119,10 @@ lazbuild -B src/pascalcoin_wallet_experimental.lpi
 For the experimental wallet, add `--build-mode=Release` for an optimized build or
 `--build-mode=Debug` for debugging. `Default` is unoptimized.
 
+The `pasctool` diagnostic and recovery utility builds the same way with
+`lazbuild -B src/pasctool.lpi`. Its [guide](src/pasctool/README.md) lists the
+commands.
+
 - On macOS, add `--ws=cocoa` to both wallet commands. Linux uses GTK2.
 - On Windows and Linux, copy OpenSSL 1.1 from `windows-dll` or `linux-libs`
   beside the programs.
