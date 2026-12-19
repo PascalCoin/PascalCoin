@@ -1503,8 +1503,11 @@ begin
   If (fn<>'') and (FileExists(fn)) then begin
     {$IFDEF USE_ABSTRACTMEM}
     // A failed copy from an older run may remain on disk; never serve it.
-    if TPCAbstractMem.AnalyzeFile(fn,LBlocksCount) then
+    if TPCAbstractMem.AnalyzeFile(fn,LBlocksCount) then begin
       Result := TPCAbstractMem.Create(fn,True);
+      // Check the opened snapshot itself, since the slot can rotate after analysis.
+      if Result.BlocksCount<>ABlockCount then FreeAndNil(Result);
+    end;
     {$ELSE}
     Result := TFileStream.Create(fn,fmOpenRead+fmShareDenyWrite);
     {$ENDIF}
