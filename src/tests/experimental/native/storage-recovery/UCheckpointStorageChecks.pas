@@ -34,7 +34,7 @@ type
     cscInvalidLegacyBodyOnly, cscMalformedLegacyBesideAheadLegacy,
     cscMalformedLegacyBesideAheadAbstract, cscInvalidEligibleBodyBesideAhead,
     cscAheadLiveAbstractOnly, cscEligibleLegacyBesideAhead,
-    cscAheadLegacyBodyNotInspected);
+    cscAheadLegacyBodyNotInspected, cscSlowBatchReadProgress);
 
 function RunCheckpointStorageCheck(ACheck: TCheckpointStorageCheck; const ALogPath: String): Integer;
 function RunCheckpointStorageChecks(const ALogPath: String): Integer;
@@ -78,6 +78,16 @@ type
     procedure Build(const AKey: TAccountKey; AType: Word);
   end;
 
+  // Delays each block lookup so reading one replay batch spans the restore
+  // loop's one-second progress cadence, as moving old blocks into a new
+  // storage does on a real node.
+  TSlowBlockStorage = class(TFileStorage)
+  protected
+    function DoBlockExists(Block: Cardinal): Boolean; override;
+  public
+    class var DelayMillis: Integer;
+  end;
+
   TFailureFileMem = class(TFileMem)
   protected
     function AbsoluteWrite(const AAbsolutePosition: Int64; const ABuffer; ASize: Integer): Integer; override;
@@ -98,6 +108,7 @@ type
     FCancelLegacyRestore: Boolean;
     FAdmissionIntegrityCount: Integer;
     FAdmissionValidationBlocks: Cardinal;
+    FBatchEnds: array of Integer;
     FKey: TECPrivateKey;
     FSource: TFailureCheckpointMem;
     procedure SeedFile(const AFileName: String; AType: Word);
@@ -111,6 +122,8 @@ type
     procedure ObserveRestoreProgress(Sender: TObject; const AProgress: TProgressInfo);
     procedure CheckAheadRecovery(AAbstractCheckpoint: Boolean; ACase: TAheadRestoreCase);
     procedure ObserveAdmissionProgress(Sender: TObject; const AProgress: TProgressInfo);
+    procedure CheckBatchReadProgress;
+    procedure ObserveBatchProgress(Sender: TObject; const AProgress: TProgressInfo);
     procedure CheckFailedFlush(AShortWrite: Boolean);
     procedure CheckUncachedWrite(AShortWrite: Boolean);
     procedure CheckUncachedClose;
@@ -815,6 +828,80 @@ begin
       'completed legacy restore did not publish a readable three-block safebox');
 end;
 
+function TSlowBlockStorage.DoBlockExists(Block: Cardinal): Boolean;
+begin
+  if DelayMillis>0 then Sleep(DelayMillis);
+  Result := inherited DoBlockExists(Block);
+end;
+
+procedure TCheckpointFixture.ObserveBatchProgress(Sender: TObject; const AProgress: TProgressInfo);
+begin
+  if AProgress.Stage<>psReadingBlockBatch then Exit;
+  Require(AProgress.StartBlock=0,'batch reading progress named the wrong first block');
+  SetLength(FBatchEnds,Length(FBatchEnds)+1);
+  FBatchEnds[High(FBatchEnds)] := AProgress.EndBlock;
+end;
+
+procedure TCheckpointFixture.CheckBatchReadProgress;
+var LPreviousDirectory, LMain, LFixtureName, LError: String; LBank: TPCBank;
+  LBlocks: TFileStream; LOperations: TPCOperationsComp; LCount: Cardinal;
+  I: Integer; LPartial: Boolean;
+begin
+  LPreviousDirectory := TNode.GetPascalCoinDataFolder;
+  TNode.SetPascalCoinDataFolder(FDirectory);
+  try
+    LFixtureName := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+'mainnet-blocks-0-4.bin';
+    Require(FileExists(LFixtureName),'committed public block fixture is missing beside the test executable');
+    LMain := IncludeTrailingPathDelimiter(FDirectory)+'Data'+PathDelim+'safebox.am_safebox';
+    LBank := TPCBank.Create(nil);
+    try
+      LBank.StorageClass := TFileStorage;
+      LBlocks := TFileStream.Create(LFixtureName,fmOpenRead+fmShareDenyWrite);
+      LOperations := TPCOperationsComp.Create(LBank);
+      try
+        LBlocks.ReadBuffer(LCount,SizeOf(LCount));
+        Require(LCount=5,'public block fixture count changed');
+        for I := 0 to 4 do begin
+          LError := '';
+          Require(LOperations.LoadBlockFromStream(LBlocks,LError),'public block decode failed: '+LError);
+          Require(LBank.AddNewBlockChainBlock(LOperations,0,LError),'public block did not validate: '+LError);
+        end;
+      finally
+        LOperations.Free;
+        LBlocks.Free;
+      end;
+    finally
+      LBank.Free;
+    end;
+    // Without a safebox the restore replays all five local blocks as one batch.
+    if FileExists(LMain) then Require(SysUtils.DeleteFile(LMain),'cannot retire the owned setup safebox');
+    SetLength(FBatchEnds,0);
+    TSlowBlockStorage.DelayMillis := 400;
+    try
+      LBank := TPCBank.Create(nil);
+      try
+        LBank.StorageClass := TSlowBlockStorage;
+        LBank.DiskRestoreFromOperations(4,ObserveBatchProgress);
+        Require(LBank.BlocksCount=5,'slow batch replay did not restore all local blocks');
+      finally
+        LBank.Free;
+      end;
+    finally
+      TSlowBlockStorage.DelayMillis := 0;
+    end;
+    Require(Length(FBatchEnds)>=2,'a slow batch read reported no progress until it was complete');
+    LPartial := False;
+    for I := 0 to High(FBatchEnds) do begin
+      if I>0 then Require(FBatchEnds[I]>=FBatchEnds[I-1],'batch reading progress went backwards');
+      if FBatchEnds[I]<5 then LPartial := True;
+    end;
+    Require(LPartial,'no progress was reported while the batch was still being read');
+    Require(FBatchEnds[High(FBatchEnds)]=5,'the completed batch notification changed');
+  finally
+    TNode.SetPascalCoinDataFolder(LPreviousDirectory);
+  end;
+end;
+
 procedure TCheckpointFixture.ObserveAdmissionProgress(Sender: TObject; const AProgress: TProgressInfo);
 begin
   if AProgress.Stage<>psCheckingSafeboxIntegrity then Exit;
@@ -1380,6 +1467,7 @@ begin
     cscAheadLiveAbstractOnly: CheckAheadRecovery(True,arcAheadLiveOnly);
     cscEligibleLegacyBesideAhead: CheckAheadRecovery(False,arcEligibleFallback);
     cscAheadLegacyBodyNotInspected: CheckAheadRecovery(False,arcAheadBodyOnly);
+    cscSlowBatchReadProgress: CheckBatchReadProgress;
     cscSharingDenied: begin
       {$IFDEF MSWINDOWS}
       PrepareSource;

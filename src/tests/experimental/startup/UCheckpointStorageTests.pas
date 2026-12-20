@@ -56,6 +56,7 @@ type
     procedure AheadLiveAbstractOnly;
     procedure EligibleLegacyBesideAhead;
     procedure AheadLegacyBodyNotInspected;
+    procedure SlowBatchReadReportsProgress;
     {$IFDEF MSWINDOWS}
     procedure RealSharingFailurePreservesPreviousCheckpoint;
     {$ENDIF}
@@ -285,6 +286,11 @@ end;
 procedure TCheckpointStorageTests.AheadLegacyBodyNotInspected;
 begin
   RunCheck(cscAheadLegacyBodyNotInspected);
+end;
+
+procedure TCheckpointStorageTests.SlowBatchReadReportsProgress;
+begin
+  RunCheck(cscSlowBatchReadProgress);
 end;
 
 initialization

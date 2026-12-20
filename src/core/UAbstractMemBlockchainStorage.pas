@@ -172,6 +172,8 @@ type
         FTotal: Integer;
         FMaxPendingsCount: Integer;
         FLastLogTC : TTickCount;
+        FLastWaitLogTC : TTickCount;
+        FWaitLogged : Boolean;
         procedure SetMaxThreads(const Value: Integer);
       protected
         procedure ThreadHasFinishedCurrentJob;
@@ -303,6 +305,10 @@ type
 implementation
 
 uses UNode;
+
+const
+  // Interval between info logs while block saving waits for a full index queue.
+  CT_PendingWaitLogMillis = 30000;
 
 function IsBackendWriteFailure(AError: Exception): Boolean;
 begin
@@ -2329,6 +2335,15 @@ begin
   end else SetMaxThreads( FMaxThreads );
 
   if (MaxPendingsCount>0) And (LCount>=MaxPendingsCount) then begin
+    // A run of large blocks, such as old blocks moved into this storage during
+    // a full restore, can keep the queue full for minutes while the caller logs
+    // nothing. Report the wait at info level so it is not mistaken for a hang.
+    if (not FWaitLogged) or (TPlatform.GetElapsedMilliseconds(FLastWaitLogTC)>=CT_PendingWaitLogMillis) then begin
+      FWaitLogged := True;
+      FLastWaitLogTC := TPlatform.GetTickCount;
+      TLog.NewLog(ltinfo,ClassName,Format('Indexing operations of block %d: %d queued, %d indexed so far',
+        [APendingData.operation.block, LCount, FTotal-LCount]));
+    end;
     while (PendingsCount>=MaxPendingsCount) and (MaxPendingsCount>0) do begin
       FAMStorage.CheckWriteFailure;
       Sleep(10);
@@ -2343,6 +2358,7 @@ begin
   FTotal := 0;
   FMaxPendingsCount := {$IFDEF IS32BITS}10000{$ELSE}50000{$ENDIF};
   FLastLogTC := TPlatform.GetTickCount;
+  FWaitLogged := False;
   FOperationsRawData_By_RightOpHash := AAMBTreeTOperationRawDataByRightOpHash;
   FAffectedAccounts_By_Account_Block_OpBlock := AAMBTreeTAffectedAccountByAccountBlockOpBlock;
   FPending := TThreadList<TPendingData>.Create;

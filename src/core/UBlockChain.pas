@@ -1044,6 +1044,16 @@ begin
                   LBlocks.Add(LTmpPCOperationsComp);
                   inc(LOpsInBlocks, LTmpPCOperationsComp.Count);
                   inc(i);
+                  // Reading a batch can take minutes when its blocks are first
+                  // moved into a new storage, so report reading progress too.
+                  if (Assigned(restoreProgressNotify)) And (TPlatform.GetElapsedMilliseconds(tc)>1000) then begin
+                    tc := TPlatform.GetTickCount;
+                    LProgress := TProgressInfo.Create(psReadingBlockBatch);
+                    LProgress.StartBlock := BlocksCount;
+                    LProgress.EndBlock := i;
+                    LProgress.OperationsCount := LOpsInBlocks;
+                    restoreProgressNotify(Self,LProgress);
+                  end;
                 end else begin
                   LTmpPCOperationsComp.Free;
                   Break;
