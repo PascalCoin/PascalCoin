@@ -506,6 +506,7 @@ Type
     Function DoBlockExists(Block : Cardinal) : Boolean; virtual; abstract;
     function GetFirstBlockNumber: Int64; virtual; abstract;
     function GetLastBlockNumber: Int64; virtual; abstract;
+    function GetLastAvailableBlockNumber: Int64; virtual;
     function DoInitialize:Boolean; virtual; abstract;
     Procedure DoEraseStorage; virtual; abstract;
     Procedure DoSavePendingBufferOperations(OperationsHashTree : TOperationsHashTree); virtual;
@@ -526,6 +527,9 @@ Type
     Procedure CopyConfiguration(Const CopyFrom : TStorage); virtual;
     Property FirstBlock : Int64 read GetFirstBlockNumber;
     Property LastBlock : Int64 read GetLastBlockNumber;
+    // Highest block this storage can load, including blocks not yet copied from
+    // an older file. For progress only: restore decisions use LastBlock.
+    Property LastAvailableBlock : Int64 read GetLastAvailableBlockNumber;
     Function Initialize : Boolean;
     Procedure EraseStorage; // Erase Blockchain storage
     Procedure SavePendingBufferOperations(OperationsHashTree : TOperationsHashTree);
@@ -986,7 +990,7 @@ end;
 procedure TPCBank.DiskRestoreFromOperations(max_block : Int64; restoreProgressNotify : TProgressNotify = Nil);
 Var
   errors: String;
-  n : Int64;
+  n, LLastBlockToRead : Int64;
   tc, LStartProcessTC : TTickCount;
   LBlocks : TList<TPCOperationsComp>;
   LTmpPCOperationsComp : TPCOperationsComp;
@@ -1030,7 +1034,11 @@ begin
       LBlocks := TList<TPCOperationsComp>.Create;
       try
         LProgressBlock := 0;
-        LProgressEndBlock := Storage.LastBlock - BlocksCount;
+        // LastBlock grows while blocks are copied from an older file, so it cannot
+        // be the progress total. Fix the last block to read before starting.
+        LLastBlockToRead := Storage.LastAvailableBlock;
+        if LLastBlockToRead>max_block then LLastBlockToRead := max_block;
+        LProgressEndBlock := LLastBlockToRead - BlocksCount + 1;
         while ((BlocksCount<=max_block)) do begin
           i := BlocksCount;
           j := i + 999;
@@ -1095,7 +1103,7 @@ begin
                   tc := TPlatform.GetTickCount;
                   LProgress := TProgressInfo.Create(psReadingBlockchain,LProgressBlock,LProgressEndBlock);
                   LProgress.BlockNumber := LBlocks[i].OperationBlock.block;
-                  LProgress.BlockCount := Storage.LastBlock;
+                  LProgress.BlockCount := LLastBlockToRead;
                   restoreProgressNotify(Self,LProgress);
                 end;
               end;
@@ -4100,6 +4108,11 @@ begin
   if (ABlock<FirstBlock) Or (ABlock>LastBlock) then begin
     Result := false;
   end else Result := DoGetBlockOperations(ABlock,AOpBlockStartIndex,AMaxOperations,AOperationBlock,AOperationsCount,AVolume,AOperationsResumeList);
+end;
+
+function TStorage.GetLastAvailableBlockNumber: Int64;
+begin
+  Result := LastBlock;
 end;
 
 function TStorage.GetPendingBufferOperationsStream: TStream;

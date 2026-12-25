@@ -295,6 +295,7 @@ type
     Procedure DoDeleteBlockChainBlocks(StartingDeleteBlock : Cardinal); override;
     function DoInitialize : Boolean; override;
     procedure DoBlockNotFound(ABlock : Integer; var AFound : Boolean); override;
+    function GetLastAvailableBlockNumber: Int64; override;
   public
     Constructor Create(AOwner : TComponent); Override;
     Destructor Destroy; Override;
@@ -2199,6 +2200,12 @@ begin
     // Try to fill secondary with newest blocks...
     FillSecondary;
   end;
+end;
+
+function TAbstractMemBlockchainStorageSecondary.GetLastAvailableBlockNumber: Int64;
+begin
+  Result := inherited;
+  if Assigned(FAuxStorage) and (FAuxStorage.LastBlock>Result) then Result := FAuxStorage.LastBlock;
 end;
 
 function TAbstractMemBlockchainStorageSecondary.DoMoveBlockChain( StartBlock: Cardinal; const DestOrphan: TOrphan): Boolean;

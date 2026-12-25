@@ -34,7 +34,8 @@ type
     cscInvalidLegacyBodyOnly, cscMalformedLegacyBesideAheadLegacy,
     cscMalformedLegacyBesideAheadAbstract, cscInvalidEligibleBodyBesideAhead,
     cscAheadLiveAbstractOnly, cscEligibleLegacyBesideAhead,
-    cscAheadLegacyBodyNotInspected, cscSlowBatchReadProgress);
+    cscAheadLegacyBodyNotInspected, cscSlowBatchReadProgress,
+    cscOlderFileProgress);
 
 function RunCheckpointStorageCheck(ACheck: TCheckpointStorageCheck; const ALogPath: String): Integer;
 function RunCheckpointStorageChecks(const ALogPath: String): Integer;
@@ -42,6 +43,7 @@ function RunCheckpointStorageChecks(const ALogPath: String): Integer;
 implementation
 
 uses Classes, SysUtils, TypInfo, UAccounts, UBlockChain, UNode, UFileStorage,
+  UAbstractMemBlockchainStorage,
   UPCAbstractMem, UPCDataTypes, UAbstractMem, UFileMem, UCacheMem, UCrypto, UConst, UBaseTypes, ULog;
 
 type
@@ -109,6 +111,7 @@ type
     FAdmissionIntegrityCount: Integer;
     FAdmissionValidationBlocks: Cardinal;
     FBatchEnds: array of Integer;
+    FChainReports: Integer;
     FKey: TECPrivateKey;
     FSource: TFailureCheckpointMem;
     procedure SeedFile(const AFileName: String; AType: Word);
@@ -122,6 +125,9 @@ type
     procedure ObserveRestoreProgress(Sender: TObject; const AProgress: TProgressInfo);
     procedure CheckAheadRecovery(AAbstractCheckpoint: Boolean; ACase: TAheadRestoreCase);
     procedure ObserveAdmissionProgress(Sender: TObject; const AProgress: TProgressInfo);
+    procedure SeedFiveBlockHistory;
+    procedure CheckOlderFileProgress;
+    procedure ObserveChainProgress(Sender: TObject; const AProgress: TProgressInfo);
     procedure CheckBatchReadProgress;
     procedure ObserveBatchProgress(Sender: TObject; const AProgress: TProgressInfo);
     procedure CheckFailedFlush(AShortWrite: Boolean);
@@ -842,39 +848,80 @@ begin
   FBatchEnds[High(FBatchEnds)] := AProgress.EndBlock;
 end;
 
+procedure TCheckpointFixture.SeedFiveBlockHistory;
+var LMain, LFixtureName, LError: String; LBank: TPCBank;
+  LBlocks: TFileStream; LOperations: TPCOperationsComp; LCount: Cardinal; I: Integer;
+begin
+  LFixtureName := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+'mainnet-blocks-0-4.bin';
+  Require(FileExists(LFixtureName),'committed public block fixture is missing beside the test executable');
+  LMain := IncludeTrailingPathDelimiter(FDirectory)+'Data'+PathDelim+'safebox.am_safebox';
+  LBank := TPCBank.Create(nil);
+  try
+    LBank.StorageClass := TFileStorage;
+    LBlocks := TFileStream.Create(LFixtureName,fmOpenRead+fmShareDenyWrite);
+    LOperations := TPCOperationsComp.Create(LBank);
+    try
+      LBlocks.ReadBuffer(LCount,SizeOf(LCount));
+      Require(LCount=5,'public block fixture count changed');
+      for I := 0 to 4 do begin
+        LError := '';
+        Require(LOperations.LoadBlockFromStream(LBlocks,LError),'public block decode failed: '+LError);
+        Require(LBank.AddNewBlockChainBlock(LOperations,0,LError),'public block did not validate: '+LError);
+      end;
+    finally
+      LOperations.Free;
+      LBlocks.Free;
+    end;
+  finally
+    LBank.Free;
+  end;
+  // Without a safebox the restore replays all five local blocks.
+  if FileExists(LMain) then Require(SysUtils.DeleteFile(LMain),'cannot retire the owned setup safebox');
+end;
+
+procedure TCheckpointFixture.ObserveChainProgress(Sender: TObject; const AProgress: TProgressInfo);
+begin
+  // Hold the finished batch for over a second, so the next block reports.
+  if (AProgress.Stage=psReadingBlockBatch) and (AProgress.EndBlock=5) then Sleep(1100);
+  if AProgress.Stage<>psReadingBlockchain then Exit;
+  Inc(FChainReports);
+  Require(AProgress.TotalCount=5,Format('restore progress counted %d blocks instead of 5',[AProgress.TotalCount]));
+  Require((AProgress.CurrentPosition>0) and (AProgress.CurrentPosition<=AProgress.TotalCount),'restore progress passed 100%');
+  Require(AProgress.BlockCount=4,Format('restore progress named last block %d instead of 4',[AProgress.BlockCount]));
+end;
+
+procedure TCheckpointFixture.CheckOlderFileProgress;
+var LPreviousDirectory: String; LBank: TPCBank;
+begin
+  LPreviousDirectory := TNode.GetPascalCoinDataFolder;
+  TNode.SetPascalCoinDataFolder(FDirectory);
+  try
+    // The blocks are only in the older file, so the new storage starts empty
+    // and its own LastBlock grows while they are copied.
+    SeedFiveBlockHistory;
+    FChainReports := 0;
+    LBank := TPCBank.Create(nil);
+    try
+      LBank.StorageClass := TAbstractMemBlockchainStorageSecondary;
+      LBank.DiskRestoreFromOperations(CT_MaxBlock,ObserveChainProgress);
+      Require(LBank.BlocksCount=5,'restore from the older block file did not load all blocks');
+    finally
+      LBank.Free;
+    end;
+    Require(FChainReports>0,'restore from the older block file reported no block progress');
+  finally
+    TNode.SetPascalCoinDataFolder(LPreviousDirectory);
+  end;
+end;
+
 procedure TCheckpointFixture.CheckBatchReadProgress;
-var LPreviousDirectory, LMain, LFixtureName, LError: String; LBank: TPCBank;
-  LBlocks: TFileStream; LOperations: TPCOperationsComp; LCount: Cardinal;
+var LPreviousDirectory: String; LBank: TPCBank;
   I: Integer; LPartial: Boolean;
 begin
   LPreviousDirectory := TNode.GetPascalCoinDataFolder;
   TNode.SetPascalCoinDataFolder(FDirectory);
   try
-    LFixtureName := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)))+'mainnet-blocks-0-4.bin';
-    Require(FileExists(LFixtureName),'committed public block fixture is missing beside the test executable');
-    LMain := IncludeTrailingPathDelimiter(FDirectory)+'Data'+PathDelim+'safebox.am_safebox';
-    LBank := TPCBank.Create(nil);
-    try
-      LBank.StorageClass := TFileStorage;
-      LBlocks := TFileStream.Create(LFixtureName,fmOpenRead+fmShareDenyWrite);
-      LOperations := TPCOperationsComp.Create(LBank);
-      try
-        LBlocks.ReadBuffer(LCount,SizeOf(LCount));
-        Require(LCount=5,'public block fixture count changed');
-        for I := 0 to 4 do begin
-          LError := '';
-          Require(LOperations.LoadBlockFromStream(LBlocks,LError),'public block decode failed: '+LError);
-          Require(LBank.AddNewBlockChainBlock(LOperations,0,LError),'public block did not validate: '+LError);
-        end;
-      finally
-        LOperations.Free;
-        LBlocks.Free;
-      end;
-    finally
-      LBank.Free;
-    end;
-    // Without a safebox the restore replays all five local blocks as one batch.
-    if FileExists(LMain) then Require(SysUtils.DeleteFile(LMain),'cannot retire the owned setup safebox');
+    SeedFiveBlockHistory;
     SetLength(FBatchEnds,0);
     TSlowBlockStorage.DelayMillis := 400;
     try
@@ -1468,6 +1515,7 @@ begin
     cscEligibleLegacyBesideAhead: CheckAheadRecovery(False,arcEligibleFallback);
     cscAheadLegacyBodyNotInspected: CheckAheadRecovery(False,arcAheadBodyOnly);
     cscSlowBatchReadProgress: CheckBatchReadProgress;
+    cscOlderFileProgress: CheckOlderFileProgress;
     cscSharingDenied: begin
       {$IFDEF MSWINDOWS}
       PrepareSource;

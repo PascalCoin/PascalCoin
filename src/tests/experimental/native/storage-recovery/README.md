@@ -1,10 +1,10 @@
 # Checkpoint storage checks
 
-These 44 checks test saving, recovering and admitting safebox checkpoints,
+These 45 checks test saving, recovering and admitting safebox checkpoints,
 using small generated safeboxes.
 
 `ExperimentalWalletTests.lpr` registers the checks. `CheckpointStorageProbe.lpr`
-(FPC) and `CheckpointStorageProbe.dproj` (Delphi) also run them. Run all 44 with
+(FPC) and `CheckpointStorageProbe.dproj` (Delphi) also run them. Run all 45 with
 a new output directory:
 
 ```powershell
@@ -12,7 +12,7 @@ a new output directory:
 ```
 
 `-FpcPath` selects another Windows x64 compiler. A passing log ends with
-`PASS 44`.
+`PASS 45`.
 
 For Delphi, place the OpenSSL runtime and
 [`fixtures/mainnet-blocks-0-4.bin`](../../fixtures/README.md) beside the probe.
@@ -34,3 +34,4 @@ directory.
 - admission of checkpoints beyond local history or the restore limit
 - progress and cancellation during legacy checkpoint inspection
 - reading progress while a slow replay batch is still being read
+- replay progress staying within its total while blocks come from a legacy block file
