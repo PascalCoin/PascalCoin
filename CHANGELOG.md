@@ -7,6 +7,13 @@
 - Implementation of PIP-0044 (Induplicatable NFT) -> https://github.com/PascalCoin/PascalCoin/blob/master/PIP/PIP-0044.md
 - Improvements on downloading Safebox (fresh installation)
 
+## Build 5.9.7
+- Open block storage after a safebox checkpoint download instead of crashing on the first saved block (#79).
+- Add `pasctool`, a command-line utility that exports, verifies and imports block ranges between nodes and diagnoses block files.
+- Report reading progress while a restore copies legacy blocks into AbstractMem storage, and log when block saving waits for the operation index.
+- Show the real last block and percentage while a restore reads blocks from a legacy block file.
+- Align node, miner and executable versions at 5.9.7.
+
 ## Build 5.9.6
 - Keep the Experimental wallet's selected account and history stable when the same row is clicked again.
 - Preserve deliberate selection clears when changing account filters or views.

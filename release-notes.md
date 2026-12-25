@@ -1,21 +1,20 @@
-# PascalCoin 5.9.6
+# PascalCoin 5.9.7
 
-This patch fixes account selection and operation Details in the Experimental wallet.
+This patch fixes a crash after a safebox checkpoint download and the progress shown
+while a node restores its blocks. It also adds a block recovery utility.
 
 ## Changes
 
-- Clicking the selected My Accounts row again keeps that account and its history selected.
-- History is labelled All Account Operations or Selected Account Operations to show its scope.
-- The whole Details button hides without a usable operation selection and returns when the selected operation is available.
-- Key-filter clearing, the 250 ms operations refresh and synchronization behavior are preserved.
+- A node that downloads a safebox checkpoint opens its block storage before saving the first block, instead of crashing ([#79](https://github.com/PascalCoin/PascalCoin/pull/79)).
+- A restore that copies blocks from an older `BlockChainStream.blocks` file reports progress while it reads, and shows the real last block and percentage.
+- The log says when saving blocks waits for the operation index, which could look like a hang.
+- `pasctool` exports, verifies and imports block ranges between nodes and diagnoses block files. It is not in the packages below; build it from [src/pasctool](https://github.com/PascalCoin/PascalCoin/tree/5.9.7/src/pasctool).
 
-Native Delphi and Lazarus regressions cover repeated clicks, both sides of an
-owned transfer and filter clearing. Details visibility is checked at 100%, 125%
-and 150% scaling.
+Consensus rules and block validation are unchanged.
 
 ## macOS
 
-Download `PascalCoin-5.9.6-macOS.dmg` and drag either wallet app to Applications.
+Download `PascalCoin-5.9.7-macOS.dmg` and drag either wallet app to Applications.
 Both wallets run natively on Apple silicon and Intel Macs.
 
 The apps are not notarized by Apple. On macOS 15 and later, click Done on the
@@ -39,5 +38,5 @@ builds, which Apple silicon runs through Rosetta. Linux wallets require the nati
 runtime libraries. On Linux, launch the executables from the extracted folder so
 the bundled runtime can be found.
 
-See [Build 5.9.6](https://github.com/PascalCoin/PascalCoin/blob/5.9.6/CHANGELOG.md#build-596)
+See [Build 5.9.7](https://github.com/PascalCoin/PascalCoin/blob/5.9.7/CHANGELOG.md#build-597)
 for the complete change list.
